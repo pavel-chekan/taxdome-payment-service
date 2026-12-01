@@ -612,11 +612,14 @@ For the sample request, expected balances are:
 
   Firm                         Before         After
   --------------------- ------------- -------------
-  Pinecrest CPA Group     \$50,000.00   \$36,748.75
+  Pinecrest CPA Group     \$50,000.00   \$48,499.25
   Lopez Bookkeeping          \$500.00    \$1,700.75
-  Nair Tax Services        \$2,000.00   \$14,050.50
+  Nair Tax Services        \$2,000.00    \$2,300.00
 
-There should be three payment rows.
+There should be two payment rows.
+
+This plan uses the two-payment request from §2.2 as the canonical
+sample; the previously listed three-row variant contradicted §2.2.
 
 Integration tests provision firm rows exclusively through the
 `make_firm` and `challenge_firms` fixtures defined in
@@ -867,7 +870,8 @@ The task is complete when all of the following are true:
     the integration test suite (no production/CLI seed script).
 -   [ ] The sample request returns HTTP 201 when run against
     fixture-created challenge firms.
--   [ ] Sample final balances match the challenge exactly.
+-   [ ] Sample final balances match the documented two-payment sample in
+    §9.2.
 -   [ ] One payment row is stored per input payment.
 -   [ ] Insufficient funds returns HTTP 422.
 -   [ ] Insufficient funds leaves all balances and payment rows
