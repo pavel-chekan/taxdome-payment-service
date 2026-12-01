@@ -158,9 +158,9 @@ exist in automated tests only as pytest fixtures in
 - `/health` is a liveness check only; it does not probe the database.
 
 ## AI usage
-
-- Initial task analysis: ChatGPT. Why: used it before as a personal mentor for system design training, so it has a good understanding of my tech stack and skills. Dialog: https://chatgpt.com/share/6b0efdc2-3a20-83eb-b5b4-dff38cd23866  
-- Project creation: OpenCode with 4 agents (configured in .opencode/ directory):
+### Initial task analysis: ChatGPT. 
+Why: used it before as a personal mentor for system design training, so it has a good understanding of my tech stack and skills. Dialog: https://chatgpt.com/share/6b0efdc2-3a20-83eb-b5b4-dff38cd23866  
+### Project creation: OpenCode with 4 agents (configured in .opencode/ directory):
   - Orchestrator: accept task and coordinated development workflow. Model: Deepseek V4.1 Flash
   - Architect: prepares the feature implementation plan, then waits for my approval. Model: Gemini 4 Neon
   - Developer: Implements the approved plan. Model: Deepseek V4.1 Flash
@@ -171,6 +171,10 @@ exist in automated tests only as pytest fixtures in
 Why this approach: built this multi-agent solution for a pet project to test the agentic development capabilities and experiment with different agents, found it useful. 
 
 Why these models: Deepseek is good in code building and rather cheap to handle main agentic work. Gemini and Claude Opus were used for independent quality control to prevent single model biases.
+
+### What challenges met:
+- AI agents tend to overengineering. Had to clean some unnecessary changes made.
+- Didn't understand the part related to sample request, do I need to populate it to databases, or it is just an example. Used it as a fixture for integration tests + created a 'make seed' command to insert for manual test, if required.
 
 ## How much time did you spend on this task?
 3h to 6h
