@@ -227,12 +227,10 @@ firm-payments/
 │   ├── unit/
 │   │   ├── test_amounts.py
 │   │   └── test_schemas.py
-│   ├── integration/
-│   │   ├── test_bulk_payment.py
-│   │   └── test_concurrency.py
-│   └── conftest.py
-├── scripts/
-│   └── seed.py
+│   └── integration/
+│       ├── conftest.py
+│       ├── test_bulk_payment.py
+│       └── test_concurrency.py
 ├── Dockerfile
 ├── docker-compose.yml
 ├── pyproject.toml
@@ -292,17 +290,24 @@ Add indexes on `payer_firm_id` and `payee_firm_id` if useful for
 expected access patterns. Do not add speculative tables or fields
 unrelated to the challenge.
 
-### 5.3 Seed data
+### 5.3 Challenge test data (test fixtures only)
 
-Provide a repeatable seed script or SQL seed that inserts the three
-firms and balances from the challenge:
+The challenge supplies three firms and starting balances:
 
--   Pinecrest CPA Group: `5_000_000` cents.
--   Lopez Bookkeeping: `50_000` cents.
--   Nair Tax Services: `200_000` cents.
+-   Pinecrest CPA Group: `5_000_000` cents, uuid
+    `3f1c9a2e-7b4d-4c1e-9a55-2d8e6f0b7c41`.
+-   Lopez Bookkeeping: `50_000` cents, uuid
+    `8b2e4c71-0d3a-4f6e-b1c9-5a7d2e9f4c10`.
+-   Nair Tax Services: `200_000` cents, uuid
+    `e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25`.
 
-The seed operation should be safe to run in a clean development
-database. Document whether it is intended to run once or is idempotent.
+**Intentional deviation from the challenge PDF.** No runtime or CLI
+seed script, seed command, seed migration, or image-bundled sample data
+exists. The sample firms are used for automated testing only and are
+created exclusively by pytest fixtures in
+`tests/integration/conftest.py`, against an isolated test database.
+Rationale: test and demo records must not leak into non-test
+environments, and runtime artifacts stay schema/app-only.
 
 ------------------------------------------------------------------------
 
@@ -613,6 +618,10 @@ For the sample request, expected balances are:
 
 There should be three payment rows.
 
+Integration tests provision firm rows exclusively through the
+`make_firm` and `challenge_firms` fixtures defined in
+`tests/integration/conftest.py`; they never rely on pre-loaded data.
+
 ### 9.3 Concurrency test
 
 This is a required high-value test.
@@ -637,8 +646,20 @@ tasks.
 
 ### 9.4 Test quality
 
--   Tests must run against an isolated test database.
--   Clean up or roll back test data reliably.
+-   Tests must run against an isolated test database. Integration
+    fixtures require an explicitly set `TEST_DATABASE_URL` and fail fast
+    if it is unset, does not pass `validate_database_url`, matches
+    `DATABASE_URL`, or its database name does not end with `_test`.
+    Never fall back to `DATABASE_URL`, because the suite truncates
+    tables. Unit tests must stay runnable without PostgreSQL.
+-   The async test engine is function-scoped (because
+    `asyncio_default_fixture_loop_scope = "function"` would attach a
+    session-scoped asyncpg pool to a different loop and fail with
+    "attached to a different loop") and is disposed in teardown.
+-   Isolation uses `TRUNCATE TABLE payments, firms RESTART IDENTITY` in
+    a single statement before yield and again in `finally`; both tables
+    are listed explicitly and `CASCADE` is deliberately omitted so the
+    cleanup cannot widen damage.
 -   Avoid depending on test execution order.
 -   Verify persisted database state, not only HTTP response bodies.
 -   Include a test that forces an exception after at least one
@@ -711,10 +732,10 @@ using documented commands.
     indexes.
 4.  Configure Alembic.
 5.  Create and apply the initial migration.
-6.  Add seed data matching the challenge.
 
-**Exit criteria:** migrations apply from an empty database; seed data is
-queryable.
+**Exit criteria:** migrations apply cleanly from an empty database
+(upgrade, `alembic check`, downgrade/upgrade round-trip) and match the
+ORM models.
 
 ### Phase 3 --- Schemas and validation
 
@@ -731,7 +752,10 @@ inputs.
 
 ### Phase 4 --- Repositories
 
-1.  Implement firm lookup and `SELECT ... FOR UPDATE`.
+1.  Implement firm lookup and `SELECT ... FOR UPDATE` with
+    `.execution_options(populate_existing=True)`; with
+    `expire_on_commit=False`, an already-loaded `Firm` in the identity
+    map would otherwise keep a stale balance before the funds check.
 2.  Ensure all participating firms are locked in ascending database ID
     order.
 3.  Detect missing payer and payee UUIDs.
@@ -739,9 +763,28 @@ inputs.
     repositories.
 5.  Implement bulk payment-row insertion without committing inside
     repositories.
+6.  Create `tests/integration/conftest.py` with PostgreSQL test-database
+    fixtures (`TEST_DATABASE_URL`, migration setup, truncation cleanup,
+    `make_firm`, `challenge_firms`). Migration setup is recommended as a
+    session-scoped synchronous fixture that runs `alembic upgrade head`
+    in a subprocess, passing `TEST_DATABASE_URL` as `DATABASE_URL` in
+    the child environment. If a sync fixture instead overrides the
+    variable in-process, it must use `pytest.MonkeyPatch.context()` and
+    restore it afterwards (session-scoped fixtures cannot use the
+    `monkeypatch` fixture). It must never be called from inside the
+    asyncio event loop (`asyncio.run()` inside a running loop raises
+    `RuntimeError`) and must never target the development database.
+    `make_firm` inserts and commits on its own session so rows are
+    visible to every connection; test code must not reuse the fixture's
+    session as the session under test.
 
-**Exit criteria:** repository integration tests prove locking query
-behavior and persistence operations.
+**Exit criteria:** repository integration tests pass against PostgreSQL
+using those fixtures and assert the schema contracts `alembic check`
+cannot see: constraint names and CHECK expressions, FK
+`confdeltype = 'r'` (RESTRICT), `firms.uuid` as a native `uuid` column
+with no defaults, and no column server defaults other than the `id`
+sequence defaults (`nextval`). `alembic check` must also report no
+drift.
 
 ### Phase 5 --- Transactional use case
 
@@ -788,8 +831,11 @@ PostgreSQL.
 ### Phase 8 --- Documentation and delivery
 
 1.  Write README with architecture, assumptions, trade-offs, setup,
-    migrations, seed, run, and test commands.
-2.  Include sample curl request and expected result.
+    migrations, run, and test commands.
+2.  Include sample curl request and expected result. Document that
+    challenge data is fixture-only, with the rationale, and include an
+    optional one-off `psql` INSERT snippet for manual smoke testing that
+    is explicitly not wired into runtime.
 3.  Explain transaction ownership, row locking, deterministic lock
     order, and money representation.
 4.  Document unimplemented production concerns, especially idempotency.
@@ -811,7 +857,7 @@ repository state.
 1.  `chore: bootstrap FastAPI project and tooling`
 2.  `chore: add PostgreSQL development environment`
 3.  `feat: add firm and payment persistence models`
-4.  `feat: add database migrations and challenge seed data`
+4.  `feat: add initial Alembic database migration`
 5.  `feat: validate bulk payment requests and money amounts`
 6.  `feat: add firm locking and payment repositories`
 7.  `feat: implement atomic bulk payment service`
@@ -831,8 +877,10 @@ The task is complete when all of the following are true:
 -   [ ] The service starts from a clean clone using documented
     instructions.
 -   [ ] PostgreSQL schema can be created through migrations.
--   [ ] Challenge seed data can be loaded.
--   [ ] The sample request returns HTTP 201.
+-   [ ] Challenge firms are created exclusively by pytest fixtures in
+    the integration test suite (no production/CLI seed script).
+-   [ ] The sample request returns HTTP 201 when run against
+    fixture-created challenge firms.
 -   [ ] Sample final balances match the challenge exactly.
 -   [ ] One payment row is stored per input payment.
 -   [ ] Insufficient funds returns HTTP 422.

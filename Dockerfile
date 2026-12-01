@@ -30,6 +30,8 @@ RUN groupadd --system appuser && useradd --system --gid appuser --create-home ap
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/app /app/app
 COPY --from=builder /app/pyproject.toml /app/pyproject.toml
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 
 USER appuser
 
