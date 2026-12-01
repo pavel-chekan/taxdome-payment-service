@@ -763,20 +763,6 @@ inputs.
     repositories.
 5.  Implement bulk payment-row insertion without committing inside
     repositories.
-6.  Create `tests/integration/conftest.py` with PostgreSQL test-database
-    fixtures (`TEST_DATABASE_URL`, migration setup, truncation cleanup,
-    `make_firm`, `challenge_firms`). Migration setup is recommended as a
-    session-scoped synchronous fixture that runs `alembic upgrade head`
-    in a subprocess, passing `TEST_DATABASE_URL` as `DATABASE_URL` in
-    the child environment. If a sync fixture instead overrides the
-    variable in-process, it must use `pytest.MonkeyPatch.context()` and
-    restore it afterwards (session-scoped fixtures cannot use the
-    `monkeypatch` fixture). It must never be called from inside the
-    asyncio event loop (`asyncio.run()` inside a running loop raises
-    `RuntimeError`) and must never target the development database.
-    `make_firm` inserts and commits on its own session so rows are
-    visible to every connection; test code must not reuse the fixture's
-    session as the session under test.
 
 **Exit criteria:** repository integration tests pass against PostgreSQL
 using those fixtures and assert the schema contracts `alembic check`
