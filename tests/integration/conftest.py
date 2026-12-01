@@ -4,18 +4,20 @@ import asyncio
 import os
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import asyncpg
+import httpx
 import pytest
 from asyncpg.exceptions import (
     DuplicateDatabaseError,
     InsufficientPrivilegeError,
     InvalidCatalogNameError,
 )
+from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -27,12 +29,14 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from app.api.dependencies import get_session
 from app.config import get_settings
 from app.db.session import (
     create_engine,
     create_session_factory,
     validate_database_url,
 )
+from app.main import create_app
 from app.models.firm import Firm
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -233,3 +237,44 @@ async def challenge_firms(
     )
 
     return ChallengeFirms(pinecrest=pinecrest, lopez=lopez, nair=nair)
+
+
+@pytest.fixture
+def api_app(session_factory) -> Iterator[FastAPI]:
+    application = create_app()
+    sessions: list[AsyncSession] = []
+
+    async def override_get_session() -> AsyncIterator[AsyncSession]:
+        async with session_factory() as session:
+            sessions.append(session)
+            yield session
+
+    application.dependency_overrides[get_session] = override_get_session
+    application.state.test_sessions = sessions
+
+    try:
+        yield application
+    finally:
+        application.dependency_overrides.clear()
+
+
+@pytest.fixture
+def make_api_client(api_app: FastAPI) -> Callable[..., httpx.AsyncClient]:
+    def _make(*, raise_app_exceptions: bool = True) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=api_app,
+                raise_app_exceptions=raise_app_exceptions,
+            ),
+            base_url="http://test",
+        )
+
+    return _make
+
+
+@pytest.fixture
+async def api_client(
+    make_api_client: Callable[..., httpx.AsyncClient],
+) -> AsyncIterator[httpx.AsyncClient]:
+    async with make_api_client() as client:
+        yield client

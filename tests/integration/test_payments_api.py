@@ -8,9 +8,7 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_session
 from app.api.errors import build_internal_error_body
-from app.main import create_app
 from app.models.firm import Firm
 from app.models.payment import Payment
 from app.services.bulk_payment import BulkPaymentService
@@ -52,32 +50,6 @@ async def _balances(session_factory) -> dict[UUID, int]:
 async def _payment_rows(session_factory) -> list[Payment]:
     async with session_factory() as session:
         return list((await session.scalars(select(Payment).order_by(Payment.id))).all())
-
-
-@pytest.fixture
-def api_app(session_factory):
-    application = create_app()
-    sessions = []
-
-    async def override_get_session():
-        async with session_factory() as session:
-            sessions.append(session)
-            yield session
-
-    application.dependency_overrides[get_session] = override_get_session
-    application.state.test_sessions = sessions
-
-    yield application
-
-    application.dependency_overrides.clear()
-
-
-@pytest.fixture
-async def api_client(api_app):
-    transport = httpx.ASGITransport(app=api_app)
-
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        yield client
 
 
 async def test_canonical_sample_returns_201_and_persists(
