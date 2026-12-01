@@ -120,6 +120,10 @@ and document a consistent policy:
   Insufficient payer balance                          422 `insufficient_funds`
   Unexpected internal/database error                  500 `internal_error`
 
+All application errors use `{"detail": {"code", "message", ...}}`;
+`validation_error` adds sanitized `errors` (loc/msg/type only) and domain
+errors add mapped fields. Framework 404/405 keep Starlette defaults.
+
 Do not expose SQL, stack traces, or internal exception details in HTTP
 responses.
 
