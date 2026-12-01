@@ -27,7 +27,7 @@ You never implement code.
 
 # Project context
 
-Memory Vault is a Python backend application.
+Taxdome Payment Service is a Python backend application.
 
 Primary technologies:
 
@@ -35,10 +35,8 @@ Primary technologies:
 - FastAPI
 - SQLAlchemy 2.x
 - PostgreSQL
-- asyncio
 - pytest
 - Docker Compose
-- Transactional Outbox pattern
 
 Prioritize consistency with existing project architecture.
 
@@ -95,8 +93,6 @@ Pay special attention to:
 - Row-level locking.
 - Idempotency.
 - Race conditions.
-- Outbox delivery guarantees.
-- Retry and cancellation semantics.
 - Database migrations.
 - API compatibility.
 

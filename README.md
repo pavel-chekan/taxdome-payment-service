@@ -1,2 +1,179 @@
-# taxdome-payment-service
-Test task for Taxdome: payment service for firms
+# Firm Payments Service
+
+## Overview
+
+A single synchronous bulk-payment endpoint: one paying firm transfers funds to
+multiple receiving firms in one database transaction. Built with FastAPI,
+async SQLAlchemy 2.x, asyncpg, PostgreSQL, and Alembic. Concurrency safety comes
+from PostgreSQL row-level locks, not in-process state.
+
+## Quick start with Docker
+
+```bash
+docker compose up -d --build --wait
+make seed      # applies migrations first, then inserts sample firms (manual dev only)
+curl -fsS http://localhost:8000/health        # {"status":"ok"}
+```
+
+The API container reads `DATABASE_URL` from Compose (host `postgres`). The
+database is not migrated automatically: `make seed` applies migrations before
+inserting sample firms, and `make migrate` applies migrations only (no sample
+data). For fixture-only test data, see
+[Fixture-only sample data](#fixture-only-sample-data).
+
+## Run on the host
+
+Requires Python >= 3.12, `uv 0.13.8` (pinned by `[tool.uv] required-version` in
+`pyproject.toml`), and PostgreSQL reachable from the host (for example
+`docker compose up -d postgres`, default port 5432).
+
+```bash
+uv sync
+cp .env.example .env              # .env is gitignored and not loaded automatically
+set -a && source .env && set +a
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload
+```
+
+## API contract
+
+`GET /health` returns `200 {"status":"ok"}` (liveness only).
+
+`POST /v1/firm-payments`:
+
+| Status | `detail.code` | `detail.message` | Additional `detail` fields |
+| --- | --- | --- | --- |
+| 201 | — | — | Body: `{"status":"created","total_amount_cents":<int>,"payments_created":<int>}` |
+| 404 | `payer_not_found` | "Payer firm not found" | `payer_firm_uuid` |
+| 422 | `payee_not_found` | "One or more payee firms were not found" | `missing_payee_uuids` (deduplicated, request order) |
+| 422 | `insufficient_funds` | "Insufficient balance" | `required_cents`, `available_cents` |
+| 422 | `validation_error` | "Invalid request payload" | `errors`: sanitized list of `{loc, msg, type}` |
+| 500 | `internal_error` | "Internal server error" | Constant safe message; no SQL/stack traces |
+
+All application errors use `{"detail": {"code", "message", ...}}`; framework
+404/405 responses keep Starlette's default `{"detail": "..."}` shape. A missing
+payer (404) takes precedence over missing payees and insufficient funds.
+
+## Example request
+
+Canonical two-payment sample (amounts are strings, USD with up to two decimals):
+
+```bash
+curl -fsS -X POST http://localhost:8000/v1/firm-payments \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "payer_firm_uuid": "3f1c9a2e-7b4d-4c1e-9a55-2d8e6f0b7c41",
+    "payments": [
+      {
+        "amount": "1200.75",
+        "payee_firm_uuid": "8b2e4c71-0d3a-4f6e-b1c9-5a7d2e9f4c10",
+        "description": "Bookkeeping cleanup, 3 clients"
+      },
+      {
+        "amount": "300",
+        "payee_firm_uuid": "e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25",
+        "description": "Referral fee, 2 clients"
+      }
+    ]
+  }'
+```
+
+Expected response:
+
+```json
+{"status":"created","total_amount_cents":150075,"payments_created":2}
+```
+
+Expected balances after the request (cents):
+
+| Firm | Balance |
+| --- | --- |
+| Pinecrest CPA Group | 4_849_925 |
+| Lopez Bookkeeping | 170_075 |
+| Nair Tax Services | 230_000 |
+
+There are two `payments` rows, one per request entry.
+
+## Tests
+
+```bash
+uv run pytest                      # unit + integration
+uv run pytest -m "not integration" # unit only; no PostgreSQL needed
+```
+
+Integration tests require PostgreSQL reachable at `localhost:5432` (for example
+`docker compose up -d postgres`). They need no extra environment variables.
+Fixtures derive `firm_payments_test` from `DATABASE_URL` (falling back to
+`postgresql+asyncpg://postgres:postgres@localhost:5432/firm_payments`), create
+it if missing, and run `alembic upgrade head` every session; tables are
+truncated between tests. No `TEST_DATABASE_URL` is used. Because the test
+database is shared, integration runs must be sequential (do not run two suites
+concurrently against the same database).
+
+## Fixture-only sample data
+
+Intentional deviation from the challenge PDF: there is no runtime, test, or CI
+seed path. The only seeding path is the manual `make seed` dev target
+(Compose-only, idempotent via `ON CONFLICT (uuid) DO NOTHING`, never resets
+existing balances, and not included in the image). The three canonical firms
+exist in automated tests only as pytest fixtures in
+`tests/integration/conftest.py`, created against the isolated test database.
+`make seed` refuses `APP_ENV=production` and test-style database names
+(`*_test`, `test_*`, `test`).
+
+## Architecture and assumptions
+
+- **Layering:** API routes/schemas → `BulkPaymentService` → repositories →
+  `AsyncSession` → PostgreSQL. Repositories never commit.
+- **Transaction ownership:** the service owns exactly one transaction, locks all
+  participating firms first, validates, mutates balances, inserts payment rows,
+  and returns only after commit. A fresh session is used per request.
+- **Locking:** PostgreSQL's default `READ COMMITTED` isolation (not set
+  explicitly by the app) plus
+  `SELECT ... WHERE uuid IN (...) ORDER BY firms.id ASC FOR UPDATE` with
+  `populate_existing`. Every balance-mutating path must follow the same
+  ascending-ID lock protocol; deterministic ordering reduces, but does not
+  eliminate, residual deadlock risk.
+- **Money:** integer cents in `BIGINT`; strict string parsing with a full-match
+  regex `(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?`, max 64 characters, `Decimal`
+  with traps; no binary floating point.
+- **Payments:** self-payments are allowed and the funds check uses the gross
+  request total; duplicate payees are aggregated for balance updates but each
+  request entry still creates one payment row.
+- **Limits:** 1–500 payments per request; optional description defaults to `""`
+  and is limited to 500 characters; NUL/lone-surrogate descriptions rejected;
+  unknown fields rejected.
+- **Out of scope:** authentication, authorization, idempotency.
+
+## Known limitations
+
+- No idempotency: a retry after a post-commit timeout can duplicate transfers.
+- No authentication or authorization.
+- No request-body-size or rate limiting.
+- Response cent fields (`total_amount_cents`, `required_cents`,
+  `available_cents`) are JSON integers up to 2^63−1; JavaScript clients lose
+  precision above 2^53. Request amounts must already be strings.
+- Integration tests share one test database and must run sequentially.
+- No explicit retry policy for transient database errors.
+- `/health` is a liveness check only; it does not probe the database.
+
+## AI usage
+
+- Initial task analysis: ChatGPT. Why: used it before as a personal mentor for system design training, so it has a good understanding of my tech stack and skills. Dialog: https://chatgpt.com/share/6b0efdc2-3a20-83eb-b5b4-dff38cd23866  
+- Project creation: OpenCode with 4 agents (configured in .opencode/ directory):
+  - Orchestrator: accept task and coordinated development workflow. Model: Deepseek V4.1 Flash
+  - Architect: prepares the feature implementation plan, then waits for my approval. Model: Gemini 4 Neon
+  - Developer: Implements the approved plan. Model: Deepseek V4.1 Flash
+  - Reviewer: independently reviews code changes for correctness, bugs and architecture plan match. Model: Claude Opus 5.5
+  - After review another session with Developer can be started to fix the issues found, with the following review.
+  - OpenCode dialog stored in the docs/ folder (both source json-formatted export file and its convertion to human-readable .md format)
+
+Why this approach: built this multi-agent solution for a pet project to test the agentic development capabilities and experiment with different agents, found it useful. 
+
+Why these models: Deepseek is good in code building and rather cheap to handle main agentic work. Gemini and Claude Opus were used for independent quality control to prevent single model biases.
+
+## How much time did you spend on this task?
+3h to 6h
+
+## How proud are you of your work?
+Fairly proud

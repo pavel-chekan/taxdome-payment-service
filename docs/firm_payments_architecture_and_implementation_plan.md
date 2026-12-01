@@ -305,13 +305,12 @@ The challenge supplies three firms and starting balances:
 -   Nair Tax Services: `200_000` cents, uuid
     `e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25`.
 
-**Intentional deviation from the challenge PDF.** No runtime or CLI
-seed script, seed command, seed migration, or image-bundled sample data
-exists. The sample firms are used for automated testing only and are
-created exclusively by pytest fixtures in
-`tests/integration/conftest.py`, against an isolated test database.
-Rationale: test and demo records must not leak into non-test
-environments, and runtime artifacts stay schema/app-only.
+**Intentional deviation from the challenge PDF.** No runtime, test, or CI
+seed path exists; the only seeding path is the manual Compose-only
+`make seed` dev target. Test data remains fixtures-only and is created
+by pytest fixtures in `tests/integration/conftest.py` against an isolated
+test database. Rationale: test and demo records must not leak into
+non-test environments, and runtime artifacts stay schema/app-only.
 
 ------------------------------------------------------------------------
 
@@ -826,9 +825,9 @@ PostgreSQL.
 1.  Write README with architecture, assumptions, trade-offs, setup,
     migrations, run, and test commands.
 2.  Include sample curl request and expected result. Document that
-    challenge data is fixture-only, with the rationale, and include an
-    optional one-off `psql` INSERT snippet for manual smoke testing that
-    is explicitly not wired into runtime.
+    challenge data is fixture-only, with the rationale, and document the
+    manual dev-only `make seed` target for optional smoke-test data;
+    tests and CI never use it.
 3.  Explain transaction ownership, row locking, deterministic lock
     order, and money representation.
 4.  Document unimplemented production concerns, especially idempotency.
@@ -871,7 +870,8 @@ The task is complete when all of the following are true:
     instructions.
 -   [ ] PostgreSQL schema can be created through migrations.
 -   [ ] Challenge firms are created exclusively by pytest fixtures in
-    the integration test suite (no production/CLI seed script).
+    the integration test suite; `make seed` is a manual dev tool and is
+    not used by tests or CI.
 -   [ ] The sample request returns HTTP 201 when run against
     fixture-created challenge firms.
 -   [ ] Sample final balances match the documented two-payment sample in
