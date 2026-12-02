@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
 from app.config import get_settings
-from app.main import app
+from app.main import app, create_app
 
 
 async def test_health_returns_ok() -> None:
@@ -38,3 +40,41 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.app_env == "development"
     assert settings.log_level == "INFO"
     assert settings.database_url == ""
+
+
+async def test_lifespan_creates_disposes_and_clears_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql+asyncpg://postgres:postgres@localhost:1/firm_payments",
+    )
+    disposed: list[bool] = []
+
+    class FakeEngine:
+        async def dispose(self) -> None:
+            disposed.append(True)
+
+    fake_engine = FakeEngine()
+    monkeypatch.setattr("app.main.create_engine", lambda url: fake_engine)
+
+    application = create_app()
+    async with application.router.lifespan_context(application):
+        assert application.state.db_engine is fake_engine
+        assert application.state.session_factory is not None
+
+    assert disposed == [True]
+    assert application.state.db_engine is None
+    assert application.state.session_factory is None
+
+
+def test_lifespan_fails_fast_without_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    application = create_app()
+
+    async def enter_lifespan() -> None:
+        async with application.router.lifespan_context(application):
+            pass
+
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        asyncio.run(enter_lifespan())

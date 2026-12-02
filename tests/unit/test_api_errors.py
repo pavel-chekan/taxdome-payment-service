@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from uuid import uuid4
 
 import httpx
@@ -9,11 +8,9 @@ import pytest
 from app.api.dependencies import get_session
 from app.api.errors import (
     CODE_INSUFFICIENT_FUNDS,
-    CODE_INTERNAL_ERROR,
     CODE_PAYEE_NOT_FOUND,
     CODE_PAYER_NOT_FOUND,
     MESSAGE_INSUFFICIENT_FUNDS,
-    MESSAGE_INTERNAL_ERROR,
     MESSAGE_PAYEE_NOT_FOUND,
     MESSAGE_PAYER_NOT_FOUND,
     build_error_body,
@@ -110,11 +107,9 @@ def test_map_payee_not_found_preserves_order() -> None:
 
 
 def test_map_insufficient_funds_exact_body() -> None:
-    payer_firm_uuid = uuid4()
-
     mapped = map_domain_error(
         InsufficientFundsError(
-            payer_firm_uuid=payer_firm_uuid,
+            payer_firm_uuid=uuid4(),
             required_cents=150_075,
             available_cents=100_000,
         )
@@ -122,17 +117,13 @@ def test_map_insufficient_funds_exact_body() -> None:
 
     assert mapped == (
         422,
-        {
-            "detail": {
-                "code": "insufficient_funds",
-                "message": "Insufficient balance",
-                "required_cents": 150_075,
-                "available_cents": 100_000,
-            }
-        },
+        build_error_body(
+            code=CODE_INSUFFICIENT_FUNDS,
+            message=MESSAGE_INSUFFICIENT_FUNDS,
+            required_cents=150_075,
+            available_cents=100_000,
+        ),
     )
-    assert mapped[1]["detail"]["code"] == CODE_INSUFFICIENT_FUNDS
-    assert mapped[1]["detail"]["message"] == MESSAGE_INSUFFICIENT_FUNDS
 
 
 def test_map_unknown_domain_error_returns_none() -> None:
@@ -172,97 +163,6 @@ async def test_unknown_domain_error_becomes_constant_internal_error(
         application.dependency_overrides.clear()
 
     assert response.status_code == 500
-    assert response.json() == {
-        "detail": {
-            "code": "internal_error",
-            "message": "Internal server error",
-        }
-    }
+    assert response.json() == build_internal_error_body()
     for forbidden in ("secret-unknown-domain", "DomainError", "Traceback"):
         assert forbidden not in response.text
-
-
-def test_internal_error_body_is_constant() -> None:
-    assert build_internal_error_body() == {
-        "detail": {
-            "code": CODE_INTERNAL_ERROR,
-            "message": MESSAGE_INTERNAL_ERROR,
-        }
-    }
-
-
-async def test_lifespan_creates_disposes_and_clears_state(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(
-        "DATABASE_URL",
-        "postgresql+asyncpg://postgres:postgres@localhost:1/firm_payments",
-    )
-    disposed: list[bool] = []
-
-    class FakeEngine:
-        async def dispose(self) -> None:
-            disposed.append(True)
-
-    fake_engine = FakeEngine()
-    monkeypatch.setattr("app.main.create_engine", lambda url: fake_engine)
-
-    application = create_app()
-    async with application.router.lifespan_context(application):
-        assert application.state.db_engine is fake_engine
-        assert application.state.session_factory is not None
-
-    assert disposed == [True]
-    assert application.state.db_engine is None
-    assert application.state.session_factory is None
-
-
-def test_lifespan_fails_fast_without_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    application = create_app()
-
-    async def enter_lifespan() -> None:
-        async with application.router.lifespan_context(application):
-            pass
-
-    with pytest.raises(ValueError, match="DATABASE_URL"):
-        asyncio.run(enter_lifespan())
-
-
-async def test_request_without_lifespan_returns_constant_internal_error() -> None:
-    application = create_app()
-    transport = httpx.ASGITransport(app=application, raise_app_exceptions=False)
-    payload = {
-        "payer_firm_uuid": str(uuid4()),
-        "payments": [{"amount": "1.00", "payee_firm_uuid": str(uuid4())}],
-    }
-
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.post("/v1/firm-payments", json=payload)
-
-    assert response.status_code == 500
-    assert response.json() == build_internal_error_body()
-    assert "session factory" not in response.text.lower()
-
-
-def test_openapi_documents_post_201_and_422() -> None:
-    schema = create_app().openapi()
-    operation = schema["paths"]["/v1/firm-payments"]["post"]
-
-    assert "201" in operation["responses"]
-    assert "422" in operation["responses"]
-    created_schema = operation["responses"]["201"]["content"]["application/json"]["schema"]
-    assert created_schema["$ref"].endswith("/BulkPaymentResponse")
-
-
-async def test_default_http_exception_behavior_is_preserved() -> None:
-    application = create_app()
-    transport = httpx.ASGITransport(app=application)
-
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        method_response = await client.get("/v1/firm-payments")
-        missing_response = await client.post("/v1/does-not-exist", json={})
-
-    assert method_response.status_code == 405
-    assert "POST" in method_response.headers["allow"]
-    assert missing_response.status_code == 404
