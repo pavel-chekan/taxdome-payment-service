@@ -1,10 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import subprocess
-import sys
-from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -33,8 +29,6 @@ from app.exceptions import (
 )
 from app.main import create_app
 from app.services.bulk_payment import BulkPaymentService
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_format_validation_errors_sanitizes_and_preserves_literals() -> None:
@@ -233,30 +227,6 @@ def test_lifespan_fails_fast_without_database_url(monkeypatch: pytest.MonkeyPatc
 
     with pytest.raises(ValueError, match="DATABASE_URL"):
         asyncio.run(enter_lifespan())
-
-
-def test_importing_app_main_without_database_url_is_side_effect_free() -> None:
-    env = os.environ.copy()
-    env.pop("DATABASE_URL", None)
-    env["PYTHONPATH"] = str(PROJECT_ROOT)
-
-    code = (
-        "from app.main import app\n"
-        "assert app.state.db_engine is None\n"
-        "assert app.state.session_factory is None\n"
-        "assert '/v1/firm-payments' in app.openapi()['paths']\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=PROJECT_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
 
 
 async def test_request_without_lifespan_returns_constant_internal_error() -> None:

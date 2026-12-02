@@ -39,7 +39,7 @@ async def _payment_rows(session_factory) -> list[Payment]:
         return list((await session.scalars(select(Payment).order_by(Payment.id))).all())
 
 
-async def test_sample_two_payments(challenge_firms, db_session, session_factory) -> None:
+async def test_challenge_sample_payments(challenge_firms, db_session, session_factory) -> None:
     pinecrest = challenge_firms.pinecrest
     lopez = challenge_firms.lopez
     nair = challenge_firms.nair
@@ -47,34 +47,40 @@ async def test_sample_two_payments(challenge_firms, db_session, session_factory)
         pinecrest.uuid,
         [
             {
+                "amount": "6250",
+                "payee_firm_uuid": str(nair.uuid),
+                "description": "Overflow returns, August 2026",
+            },
+            {
+                "amount": "5800.5",
+                "payee_firm_uuid": str(nair.uuid),
+                "description": "Amended returns, August 2026",
+            },
+            {
                 "amount": "1200.75",
                 "payee_firm_uuid": str(lopez.uuid),
                 "description": "Bookkeeping cleanup, 3 clients",
-            },
-            {
-                "amount": "300",
-                "payee_firm_uuid": str(nair.uuid),
-                "description": "Referral fee, 2 clients",
             },
         ],
     )
 
     result = await BulkPaymentService(db_session).execute(request)
 
-    assert result == BulkPaymentResult(total_amount_cents=150_075, payments_created=2)
+    assert result == BulkPaymentResult(total_amount_cents=1_325_125, payments_created=3)
     assert db_session.in_transaction() is False
     assert await _balances(session_factory) == {
-        pinecrest.uuid: 4_849_925,
+        pinecrest.uuid: 3_674_875,
         lopez.uuid: 170_075,
-        nair.uuid: 230_000,
+        nair.uuid: 1_405_050,
     }
 
     rows = await _payment_rows(session_factory)
     assert [
         (row.payer_firm_id, row.payee_firm_id, row.amount_cents, row.description) for row in rows
     ] == [
+        (pinecrest.id, nair.id, 625_000, "Overflow returns, August 2026"),
+        (pinecrest.id, nair.id, 580_050, "Amended returns, August 2026"),
         (pinecrest.id, lopez.id, 120_075, "Bookkeeping cleanup, 3 clients"),
-        (pinecrest.id, nair.id, 30_000, "Referral fee, 2 clients"),
     ]
 
 

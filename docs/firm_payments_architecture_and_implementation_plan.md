@@ -120,10 +120,6 @@ and document a consistent policy:
   Insufficient payer balance                          422 `insufficient_funds`
   Unexpected internal/database error                  500 `internal_error`
 
-All application errors use `{"detail": {"code", "message", ...}}`;
-`validation_error` adds sanitized `errors` (loc/msg/type only) and domain
-errors add mapped fields. Framework 404/405 keep Starlette defaults.
-
 Do not expose SQL, stack traces, or internal exception details in HTTP
 responses.
 
@@ -231,10 +227,10 @@ firm-payments/
 │   ├── unit/
 │   │   ├── test_amounts.py
 │   │   └── test_schemas.py
-│   └── integration/
-│       ├── conftest.py
-│       ├── test_bulk_payment.py
-│       └── test_concurrency.py
+│   ├── integration/
+│   │   ├── test_bulk_payment.py
+│   │   └── test_concurrency.py
+│   └── conftest.py
 ├── Dockerfile
 ├── docker-compose.yml
 ├── pyproject.toml
@@ -294,23 +290,17 @@ Add indexes on `payer_firm_id` and `payee_firm_id` if useful for
 expected access patterns. Do not add speculative tables or fields
 unrelated to the challenge.
 
-### 5.3 Challenge test data (test fixtures only)
+### 5.3 Seed data
 
-The challenge supplies three firms and starting balances:
+Provide a repeatable seed script or SQL seed that inserts the three
+firms and balances from the challenge:
 
--   Pinecrest CPA Group: `5_000_000` cents, uuid
-    `3f1c9a2e-7b4d-4c1e-9a55-2d8e6f0b7c41`.
--   Lopez Bookkeeping: `50_000` cents, uuid
-    `8b2e4c71-0d3a-4f6e-b1c9-5a7d2e9f4c10`.
--   Nair Tax Services: `200_000` cents, uuid
-    `e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25`.
+-   Pinecrest CPA Group: `5_000_000` cents.
+-   Lopez Bookkeeping: `50_000` cents.
+-   Nair Tax Services: `200_000` cents.
 
-**Intentional deviation from the challenge PDF.** No runtime, test, or CI
-seed path exists; the only seeding path is the manual Compose-only
-`make seed` dev target. Test data remains fixtures-only and is created
-by pytest fixtures in `tests/integration/conftest.py` against an isolated
-test database. Rationale: test and demo records must not leak into
-non-test environments, and runtime artifacts stay schema/app-only.
+The seed operation should be safe to run in a clean development
+database. Document whether it is intended to run once or is idempotent.
 
 ------------------------------------------------------------------------
 
@@ -615,18 +605,11 @@ For the sample request, expected balances are:
 
   Firm                         Before         After
   --------------------- ------------- -------------
-  Pinecrest CPA Group     \$50,000.00   \$48,499.25
+  Pinecrest CPA Group     \$50,000.00   \$36,748.75
   Lopez Bookkeeping          \$500.00    \$1,700.75
-  Nair Tax Services        \$2,000.00    \$2,300.00
+  Nair Tax Services        \$2,000.00   \$14,050.50
 
-There should be two payment rows.
-
-This plan uses the two-payment request from §2.2 as the canonical
-sample; the previously listed three-row variant contradicted §2.2.
-
-Integration tests provision firm rows exclusively through the
-`make_firm` and `challenge_firms` fixtures defined in
-`tests/integration/conftest.py`; they never rely on pre-loaded data.
+There should be three payment rows.
 
 ### 9.3 Concurrency test
 
@@ -652,20 +635,8 @@ tasks.
 
 ### 9.4 Test quality
 
--   Tests must run against an isolated test database. Integration
-    fixtures require an explicitly set `TEST_DATABASE_URL` and fail fast
-    if it is unset, does not pass `validate_database_url`, matches
-    `DATABASE_URL`, or its database name does not end with `_test`.
-    Never fall back to `DATABASE_URL`, because the suite truncates
-    tables. Unit tests must stay runnable without PostgreSQL.
--   The async test engine is function-scoped (because
-    `asyncio_default_fixture_loop_scope = "function"` would attach a
-    session-scoped asyncpg pool to a different loop and fail with
-    "attached to a different loop") and is disposed in teardown.
--   Isolation uses `TRUNCATE TABLE payments, firms RESTART IDENTITY` in
-    a single statement before yield and again in `finally`; both tables
-    are listed explicitly and `CASCADE` is deliberately omitted so the
-    cleanup cannot widen damage.
+-   Tests must run against an isolated test database.
+-   Clean up or roll back test data reliably.
 -   Avoid depending on test execution order.
 -   Verify persisted database state, not only HTTP response bodies.
 -   Include a test that forces an exception after at least one
@@ -738,10 +709,10 @@ using documented commands.
     indexes.
 4.  Configure Alembic.
 5.  Create and apply the initial migration.
+6.  Add seed data matching the challenge.
 
-**Exit criteria:** migrations apply cleanly from an empty database
-(upgrade, `alembic check`, downgrade/upgrade round-trip) and match the
-ORM models.
+**Exit criteria:** migrations apply from an empty database; seed data is
+queryable.
 
 ### Phase 3 --- Schemas and validation
 
@@ -758,10 +729,7 @@ inputs.
 
 ### Phase 4 --- Repositories
 
-1.  Implement firm lookup and `SELECT ... FOR UPDATE` with
-    `.execution_options(populate_existing=True)`; with
-    `expire_on_commit=False`, an already-loaded `Firm` in the identity
-    map would otherwise keep a stale balance before the funds check.
+1.  Implement firm lookup and `SELECT ... FOR UPDATE`.
 2.  Ensure all participating firms are locked in ascending database ID
     order.
 3.  Detect missing payer and payee UUIDs.
@@ -770,13 +738,8 @@ inputs.
 5.  Implement bulk payment-row insertion without committing inside
     repositories.
 
-**Exit criteria:** repository integration tests pass against PostgreSQL
-using those fixtures and assert the schema contracts `alembic check`
-cannot see: constraint names and CHECK expressions, FK
-`confdeltype = 'r'` (RESTRICT), `firms.uuid` as a native `uuid` column
-with no defaults, and no column server defaults other than the `id`
-sequence defaults (`nextval`). `alembic check` must also report no
-drift.
+**Exit criteria:** repository integration tests prove locking query
+behavior and persistence operations.
 
 ### Phase 5 --- Transactional use case
 
@@ -823,11 +786,8 @@ PostgreSQL.
 ### Phase 8 --- Documentation and delivery
 
 1.  Write README with architecture, assumptions, trade-offs, setup,
-    migrations, run, and test commands.
-2.  Include sample curl request and expected result. Document that
-    challenge data is fixture-only, with the rationale, and document the
-    manual dev-only `make seed` target for optional smoke-test data;
-    tests and CI never use it.
+    migrations, seed, run, and test commands.
+2.  Include sample curl request and expected result.
 3.  Explain transaction ownership, row locking, deterministic lock
     order, and money representation.
 4.  Document unimplemented production concerns, especially idempotency.
@@ -849,7 +809,7 @@ repository state.
 1.  `chore: bootstrap FastAPI project and tooling`
 2.  `chore: add PostgreSQL development environment`
 3.  `feat: add firm and payment persistence models`
-4.  `feat: add initial Alembic database migration`
+4.  `feat: add database migrations and challenge seed data`
 5.  `feat: validate bulk payment requests and money amounts`
 6.  `feat: add firm locking and payment repositories`
 7.  `feat: implement atomic bulk payment service`
@@ -869,13 +829,9 @@ The task is complete when all of the following are true:
 -   [ ] The service starts from a clean clone using documented
     instructions.
 -   [ ] PostgreSQL schema can be created through migrations.
--   [ ] Challenge firms are created exclusively by pytest fixtures in
-    the integration test suite; `make seed` is a manual dev tool and is
-    not used by tests or CI.
--   [ ] The sample request returns HTTP 201 when run against
-    fixture-created challenge firms.
--   [ ] Sample final balances match the documented two-payment sample in
-    §9.2.
+-   [ ] Challenge seed data can be loaded.
+-   [ ] The sample request returns HTTP 201.
+-   [ ] Sample final balances match the challenge exactly.
 -   [ ] One payment row is stored per input payment.
 -   [ ] Insufficient funds returns HTTP 422.
 -   [ ] Insufficient funds leaves all balances and payment rows

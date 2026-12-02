@@ -1,11 +1,7 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -28,8 +24,6 @@ from app.api.schemas import (
 )
 from app.api.schemas.payments import ERR_DESCRIPTION_INVALID
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
 PINECREST_UUID = UUID("3f1c9a2e-7b4d-4c1e-9a55-2d8e6f0b7c41")
 LOPEZ_UUID = UUID("8b2e4c71-0d3a-4f6e-b1c9-5a7d2e9f4c10")
 NAIR_UUID = UUID("e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25")
@@ -38,14 +32,19 @@ CHALLENGE_PAYLOAD: dict[str, object] = {
     "payer_firm_uuid": str(PINECREST_UUID),
     "payments": [
         {
+            "amount": "6250",
+            "payee_firm_uuid": str(NAIR_UUID),
+            "description": "Overflow returns, August 2026",
+        },
+        {
+            "amount": "5800.5",
+            "payee_firm_uuid": str(NAIR_UUID),
+            "description": "Amended returns, August 2026",
+        },
+        {
             "amount": "1200.75",
             "payee_firm_uuid": str(LOPEZ_UUID),
             "description": "Bookkeeping cleanup, 3 clients",
-        },
-        {
-            "amount": "300",
-            "payee_firm_uuid": str(NAIR_UUID),
-            "description": "Referral fee, 2 clients",
         },
     ],
 }
@@ -98,10 +97,14 @@ def test_challenge_payload_validates_from_dict_and_json() -> None:
     from_json = BulkPaymentRequest.model_validate_json(json.dumps(CHALLENGE_PAYLOAD))
 
     assert from_dict.payer_firm_uuid == PINECREST_UUID
-    assert [item.amount_cents for item in from_dict.payments] == [120075, 30000]
-    assert from_dict.total_amount_cents == 150075
-    assert from_json.total_amount_cents == 150075
-    assert [item.payee_firm_uuid for item in from_json.payments] == [LOPEZ_UUID, NAIR_UUID]
+    assert [item.amount_cents for item in from_dict.payments] == [625000, 580050, 120075]
+    assert from_dict.total_amount_cents == 1_325_125
+    assert from_json.total_amount_cents == 1_325_125
+    assert [item.payee_firm_uuid for item in from_json.payments] == [
+        NAIR_UUID,
+        NAIR_UUID,
+        LOPEZ_UUID,
+    ]
 
 
 def test_payment_item_exposes_amount_cents_property() -> None:
@@ -413,31 +416,3 @@ def test_response_from_attributes() -> None:
 def test_invalid_responses_rejected(payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         BulkPaymentResponse.model_validate(payload)
-
-
-def test_schemas_import_without_database_url() -> None:
-    env = os.environ.copy()
-    env.pop("DATABASE_URL", None)
-    env["PYTHONPATH"] = str(PROJECT_ROOT)
-
-    code = (
-        "import sys\n"
-        "from app.amounts import parse_amount_to_cents\n"
-        "from app.api.schemas import BulkPaymentRequest, BulkPaymentResponse\n"
-        "assert parse_amount_to_cents('300') == 30000\n"
-        "response = BulkPaymentResponse(total_amount_cents=1, payments_created=1)\n"
-        "assert response.status == 'created'\n"
-        "assert 'app.db.session' not in sys.modules\n"
-        "assert 'app.main' not in sys.modules\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=PROJECT_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == ""

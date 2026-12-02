@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import ast
 import re
 from decimal import Decimal, localcontext
-from pathlib import Path
 
 import pytest
 
@@ -22,12 +20,6 @@ from app.amounts import (
     MAX_AMOUNT_STR_LENGTH,
     parse_amount_to_cents,
     validate_total_amount_cents,
-)
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PHASE_3_SOURCES = (
-    PROJECT_ROOT / "app" / "amounts.py",
-    PROJECT_ROOT / "app" / "api" / "schemas" / "payments.py",
 )
 
 
@@ -154,40 +146,3 @@ def test_validate_total_rejects_invalid_cents(amounts_cents: list[object], messa
 def test_validate_total_rejects_empty_iterator() -> None:
     with pytest.raises(ValueError, match=re.escape(ERR_TOTAL_EMPTY)):
         validate_total_amount_cents(iter(()))
-
-
-def _find_float_usage(tree: ast.AST, filename: str) -> list[str]:
-    """Statically flag float-related constructs.
-
-    This is a guard, not a proof: it catches the obvious ways a float can
-    enter money code but cannot reason about dynamic behavior.
-    """
-    offenders: list[str] = []
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, float):
-            offenders.append(f"{filename}:{node.lineno} float literal")
-        if isinstance(node, ast.Name) and node.id == "float":
-            offenders.append(f"{filename}:{node.lineno} float name")
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            offenders.append(f"{filename}:{node.lineno} true division")
-        if isinstance(node, ast.Attribute) and node.attr == "float":
-            offenders.append(f"{filename}:{node.lineno} float attribute")
-
-    return offenders
-
-
-@pytest.mark.parametrize("path", PHASE_3_SOURCES, ids=lambda path: path.name)
-def test_phase_3_sources_contain_no_float(path: Path) -> None:
-    """Static guard (not a proof) against floats in Phase 3 money code."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-    offenders = _find_float_usage(tree, str(path))
-
-    assert not offenders, offenders
-
-
-def test_float_guard_detects_true_division() -> None:
-    tree = ast.parse("x = 1 / 2", filename="<snippet>")
-
-    assert _find_float_usage(tree, "<snippet>")

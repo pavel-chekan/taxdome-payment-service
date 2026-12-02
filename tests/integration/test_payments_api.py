@@ -52,7 +52,7 @@ async def _payment_rows(session_factory) -> list[Payment]:
         return list((await session.scalars(select(Payment).order_by(Payment.id))).all())
 
 
-async def test_canonical_sample_returns_201_and_persists(
+async def test_challenge_sample_returns_201_and_persists(
     challenge_firms, api_client, session_factory
 ) -> None:
     pinecrest = challenge_firms.pinecrest
@@ -62,14 +62,19 @@ async def test_canonical_sample_returns_201_and_persists(
         pinecrest.uuid,
         [
             {
+                "amount": "6250",
+                "payee_firm_uuid": str(nair.uuid),
+                "description": "Overflow returns, August 2026",
+            },
+            {
+                "amount": "5800.5",
+                "payee_firm_uuid": str(nair.uuid),
+                "description": "Amended returns, August 2026",
+            },
+            {
                 "amount": "1200.75",
                 "payee_firm_uuid": str(lopez.uuid),
                 "description": "Bookkeeping cleanup, 3 clients",
-            },
-            {
-                "amount": "300",
-                "payee_firm_uuid": str(nair.uuid),
-                "description": "Referral fee, 2 clients",
             },
         ],
     )
@@ -79,21 +84,22 @@ async def test_canonical_sample_returns_201_and_persists(
     assert response.status_code == 201
     assert response.json() == {
         "status": "created",
-        "total_amount_cents": 150_075,
-        "payments_created": 2,
+        "total_amount_cents": 1_325_125,
+        "payments_created": 3,
     }
     assert await _balances(session_factory) == {
-        pinecrest.uuid: 4_849_925,
+        pinecrest.uuid: 3_674_875,
         lopez.uuid: 170_075,
-        nair.uuid: 230_000,
+        nair.uuid: 1_405_050,
     }
 
     rows = await _payment_rows(session_factory)
     assert [
         (row.payer_firm_id, row.payee_firm_id, row.amount_cents, row.description) for row in rows
     ] == [
+        (pinecrest.id, nair.id, 625_000, "Overflow returns, August 2026"),
+        (pinecrest.id, nair.id, 580_050, "Amended returns, August 2026"),
         (pinecrest.id, lopez.id, 120_075, "Bookkeeping cleanup, 3 clients"),
-        (pinecrest.id, nair.id, 30_000, "Referral fee, 2 clients"),
     ]
 
 
@@ -146,13 +152,14 @@ async def test_insufficient_funds_returns_exact_body(
     make_firm, api_client, session_factory
 ) -> None:
     payer = await make_firm(balance_cents=100_000)
-    first_payee = await make_firm(balance_cents=0)
-    second_payee = await make_firm(balance_cents=0)
+    nair = await make_firm(balance_cents=0)
+    lopez = await make_firm(balance_cents=0)
     payload = _payload(
         payer.uuid,
         [
-            _payment(amount="1200.75", payee_uuid=str(first_payee.uuid)),
-            _payment(amount="300", payee_uuid=str(second_payee.uuid)),
+            _payment(amount="6250", payee_uuid=str(nair.uuid)),
+            _payment(amount="5800.5", payee_uuid=str(nair.uuid)),
+            _payment(amount="1200.75", payee_uuid=str(lopez.uuid)),
         ],
     )
 
@@ -163,14 +170,14 @@ async def test_insufficient_funds_returns_exact_body(
         "detail": {
             "code": "insufficient_funds",
             "message": "Insufficient balance",
-            "required_cents": 150_075,
+            "required_cents": 1_325_125,
             "available_cents": 100_000,
         }
     }
     assert await _balances(session_factory) == {
         payer.uuid: 100_000,
-        first_payee.uuid: 0,
-        second_payee.uuid: 0,
+        nair.uuid: 0,
+        lopez.uuid: 0,
     }
     assert await _payment_rows(session_factory) == []
 

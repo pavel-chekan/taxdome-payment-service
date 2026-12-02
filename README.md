@@ -56,7 +56,7 @@ payer (404) takes precedence over missing payees and insufficient funds.
 
 ## Example request
 
-Canonical two-payment sample (amounts are strings, USD with up to two decimals):
+Challenge sample request (amounts are strings, USD with up to two decimals):
 
 ```bash
 curl -fsS -X POST http://localhost:8000/v1/firm-payments \
@@ -65,14 +65,19 @@ curl -fsS -X POST http://localhost:8000/v1/firm-payments \
     "payer_firm_uuid": "3f1c9a2e-7b4d-4c1e-9a55-2d8e6f0b7c41",
     "payments": [
       {
+        "amount": "6250",
+        "payee_firm_uuid": "e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25",
+        "description": "Overflow returns, August 2026"
+      },
+      {
+        "amount": "5800.5",
+        "payee_firm_uuid": "e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25",
+        "description": "Amended returns, August 2026"
+      },
+      {
         "amount": "1200.75",
         "payee_firm_uuid": "8b2e4c71-0d3a-4f6e-b1c9-5a7d2e9f4c10",
         "description": "Bookkeeping cleanup, 3 clients"
-      },
-      {
-        "amount": "300",
-        "payee_firm_uuid": "e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25",
-        "description": "Referral fee, 2 clients"
       }
     ]
   }'
@@ -81,18 +86,19 @@ curl -fsS -X POST http://localhost:8000/v1/firm-payments \
 Expected response:
 
 ```json
-{"status":"created","total_amount_cents":150075,"payments_created":2}
+{"status":"created","total_amount_cents":1325125,"payments_created":3}
 ```
 
 Expected balances after the request (cents):
 
 | Firm | Balance |
 | --- | --- |
-| Pinecrest CPA Group | 4_849_925 |
+| Pinecrest CPA Group | 3_674_875 |
 | Lopez Bookkeeping | 170_075 |
-| Nair Tax Services | 230_000 |
+| Nair Tax Services | 1_405_050 |
 
-There are two `payments` rows, one per request entry.
+There are three `payments` rows, one per request entry. The two Nair entries
+are aggregated for the balance update but remain separate payment records.
 
 ## Tests
 
@@ -115,11 +121,10 @@ concurrently against the same database).
 Intentional deviation from the challenge PDF: there is no runtime, test, or CI
 seed path. The only seeding path is the manual `make seed` dev target
 (Compose-only, idempotent via `ON CONFLICT (uuid) DO NOTHING`, never resets
-existing balances, and not included in the image). The three canonical firms
-exist in automated tests only as pytest fixtures in
-`tests/integration/conftest.py`, created against the isolated test database.
-`make seed` refuses `APP_ENV=production` and test-style database names
-(`*_test`, `test_*`, `test`).
+existing balances, and not included in the image). The target runs migrations
+and then inserts the three canonical firms. Automated tests create the same
+firms through pytest fixtures in `tests/integration/conftest.py` against the
+isolated test database.
 
 ## Architecture and assumptions
 
@@ -167,14 +172,16 @@ Why: used it before as a personal mentor for system design training, so it has a
   - Reviewer: independently reviews code changes for correctness, bugs and architecture plan match. Model: Claude Opus 5.5
   - After review another session with Developer can be started to fix the issues found, with the following review.
   - OpenCode dialog stored in the docs/ folder (both source json-formatted export file and its convertion to human-readable .md format)
+  - After the work was done performed separate single agent verification session with Deepseek V4.1 Flash (in russian), where cleaned the redundant code and fixed some minor issues found.
 
 Why this approach: built this multi-agent solution for a pet project to test the agentic development capabilities and experiment with different agents, found it useful. 
 
 Why these models: Deepseek is good in code building and rather cheap to handle main agentic work. Gemini and Claude Opus were used for independent quality control to prevent single model biases.
 
-### What challenges met:
-- AI agents tend to overengineering. Had to clean some unnecessary changes made.
-- Didn't understand the part related to sample request, do I need to populate it to databases, or it is just an example. Used it as a fixture for integration tests + created a 'make seed' command to insert for manual test, if required.
+### What challenges met and discoveries made:
+- Didn't understand the part related to sample request at first: do I need to populate it to database, or it is just an example. Used it as a fixture for integration tests + created a 'make seed' command to insert for manual test, if required.
+- Gemini 4 Neon was not the best choice for the Architect role: tend to overengineering. Had to clean some unnecessary changes made (mainly redundant tests).
+- DeepSeek V4.1 Flash, on the other hand, performed well both in coding and analysis.
 
 ## How much time did you spend on this task?
 3h to 6h
