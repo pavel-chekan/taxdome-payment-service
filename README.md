@@ -11,15 +11,15 @@ from PostgreSQL row-level locks, not in-process state.
 
 ```bash
 docker compose up -d --build --wait
-make seed      # applies migrations first, then inserts sample firms (manual dev only)
+make migrate   # apply Alembic migrations
 curl -fsS http://localhost:8000/health        # {"status":"ok"}
 ```
 
 The API container reads `DATABASE_URL` from Compose (host `postgres`). The
-database is not migrated automatically: `make seed` applies migrations before
-inserting sample firms, and `make migrate` applies migrations only (no sample
-data). For fixture-only test data, see
-[Fixture-only sample data](#fixture-only-sample-data).
+database is not migrated automatically; run `make migrate` after the stack
+starts. `make seed` inserts the three sample firms used by the
+[example request](#example-request), and `make clear` removes them. Automated
+tests use isolated fixtures; see [Sample data](#sample-data).
 
 ## Run on the host
 
@@ -56,7 +56,14 @@ payer (404) takes precedence over missing payees and insufficient funds.
 
 ## Example request
 
-Challenge sample request (amounts are strings, USD with up to two decimals):
+Insert the sample firms first (the database must already be migrated):
+
+```bash
+make seed
+```
+
+Then send the challenge sample request (amounts are strings, USD with up to two
+decimals):
 
 ```bash
 curl -fsS -X POST http://localhost:8000/v1/firm-payments \
@@ -100,6 +107,9 @@ Expected balances after the request (cents):
 There are three `payments` rows, one per request entry. The two Nair entries
 are aggregated for the balance update but remain separate payment records.
 
+Run `make clear` to remove the three sample firms and any payment rows that
+reference them.
+
 ## Tests
 
 ```bash
@@ -116,15 +126,20 @@ truncated between tests. No `TEST_DATABASE_URL` is used. Because the test
 database is shared, integration runs must be sequential (do not run two suites
 concurrently against the same database).
 
-## Fixture-only sample data
+## Sample data
 
-Intentional deviation from the challenge PDF: there is no runtime, test, or CI
-seed path. The only seeding path is the manual `make seed` dev target
-(Compose-only, idempotent via `ON CONFLICT (uuid) DO NOTHING`, never resets
-existing balances, and not included in the image). The target runs migrations
-and then inserts the three canonical firms. Automated tests create the same
-firms through pytest fixtures in `tests/integration/conftest.py` against the
-isolated test database.
+There is no automatic runtime, test, or CI seed path. The manual dev targets
+are:
+
+- `make migrate` — apply Alembic migrations.
+- `make seed` — insert the three canonical firms; requires `make migrate`, is
+  idempotent via `ON CONFLICT (uuid) DO NOTHING`, never resets existing
+  balances, and is not included in the image.
+- `make clear` — delete those three firms and every payment row that references
+  them (for example, payments created by the example request).
+
+Automated tests create the same firms through pytest fixtures in
+`tests/integration/conftest.py` against the isolated test database.
 
 ## Architecture and assumptions
 
